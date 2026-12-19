@@ -16,11 +16,7 @@ jobs:
       shell: ${{ steps.check.outputs.shell }}
       docker: ${{ steps.check.outputs.docker }}
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-=======
       - uses: actions/checkout@v7
->>>>>>> template/master
       - id: check
         run: |
           has() { [ -n "$(git ls-files -- "$@")" ] && echo true || echo false; }
@@ -37,13 +33,8 @@ jobs:
     env:
       GOPRIVATE: github.com/radix54/*
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-=======
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
->>>>>>> template/master
         with:
           go-version-file: go.mod
       - name: Vet
@@ -51,11 +42,7 @@ jobs:
       - name: Test
         run: go test -race -count=1 ./...
       - name: Lint
-<<<<<<< HEAD
-        uses: golangci/golangci-lint-action@v8
-=======
         uses: golangci/golangci-lint-action@v9
->>>>>>> template/master
         with:
           version: latest
       - name: Vulnerabilities
@@ -71,11 +58,7 @@ jobs:
     if: needs.detect.outputs.shell == 'true'
     runs-on: ubuntu-latest
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-=======
       - uses: actions/checkout@v7
->>>>>>> template/master
       - name: ShellCheck
         run: shellcheck $(git ls-files '*.sh' '.githooks/*')
 
@@ -84,10 +67,6 @@ jobs:
     if: needs.detect.outputs.docker == 'true'
     runs-on: ubuntu-latest
     steps:
-<<<<<<< HEAD
-      - uses: actions/checkout@v4
-=======
       - uses: actions/checkout@v7
->>>>>>> template/master
       - name: Build image
         run: docker build -t ${{ github.event.repository.name }}:ci .
