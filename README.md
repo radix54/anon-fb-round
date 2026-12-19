@@ -11,14 +11,12 @@ crypto protocol spec for the design; decision numbers (D1-D20) refer to it.
 ## Development
 
 ```sh
-make hooks      # once per clone: enable the commit-msg hook
+make init       # once per clone: install Go tools, enable the commit-msg hook
 make vet test   # vet and run the tests
 make lint       # golangci-lint
+make shellcheck # ShellCheck (native if installed, else Docker)
 make fuzz       # run every fuzz target for FUZZTIME (default 30s)
 ```
-
-For local work across repositories, clone them side by side and use the
-`go.work` file in the parent folder.
 
 ## Authors
 ### Group: Deep Thought
