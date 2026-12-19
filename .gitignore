@@ -1,0 +1,25 @@
+# Binaries and build output
+/bin/
+/dist/
+*.exe
+*.wasm
+*.test
+*.out
+coverage.*
+
+# Go workspace files belong to the parent folder, not to a repo
+go.work
+go.work.sum
+
+# Secrets never go into git
+secrets/*
+!secrets/.gitkeep
+*.key
+*.pem
+.env
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
