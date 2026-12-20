@@ -23,7 +23,7 @@ The routes are described in anon-fb-protocol's `api/openapi.yaml`.
 
 | Route | Role | Answer |
 | --- | --- | --- |
-| `POST /api/rounds/v1/rounds` | evaluator | 201 the round; 422 `round_too_short`, `invalid_key` or `ring_too_small`; 409 `round_overlap` |
+| `POST /api/rounds/v1/rounds` | evaluator | 201 the round; 422 `round_too_short`, `invalid_key`, `ring_too_small` or `ring_too_large`; 409 `round_overlap` |
 | `GET /api/rounds/v1/rounds` | evaluator | 200 the caller's rounds, newest `opens_at` first |
 | `GET /api/rounds/v1/rounds/open` | participant | 200 the open round with its ring; 404 `not_found` |
 | `GET /api/rounds/v1/rounds/{rid}/result` | evaluator | 200 the round, t and the items once published; 403 `forbidden` for another Evaluator |
@@ -31,7 +31,8 @@ The routes are described in anon-fb-protocol's `api/openapi.yaml`.
 
 A new round must last at least `MIN_ROUND_SPAN` from the later of `opens_at`
 and now, so a round may open at once but never runs short. Its ring must hold
-at least `R_MIN` and at least `T` keys (D6). The database refuses a round whose
+at least `R_MIN` and at least `T` keys (D6), and at most `R_MAX`, so that every
+submission fits the body limit. The database refuses a round whose
 `[opens_at, closes_at)` overlaps another's (D24).
 
 Once a day, starting when the service starts, a job empties the ring and pk_E
@@ -62,9 +63,22 @@ round, and purges the published items itself.
 | `OIDC_ISSUER` | `https://auth.localhost/realms/apocm` | Token issuer |
 | `OIDC_AUDIENCE` | `apocm-api` | Token audience |
 | `OIDC_JWKS_URL` | `http://keycloak:8080/realms/apocm/protocol/openid-connect/certs` | Signing keys (EdDSA only) |
-| `R_MIN` | `10` | Smallest ring a round may have (D16) |
-| `T` | `3` | The threshold t of every round (D23); must equal tally-worker's |
-| `MIN_ROUND_SPAN` | `24h` | Shortest round, as a Go duration (D16) |
+| `R_MIN` | `10` | Smallest ring a round may have (D16); at least 10 and at least `T` |
+| `R_MAX` | `1000` | Largest ring a round may have; at least `R_MIN`, at most 5000 |
+| `SUBMIT_MAX_BYTES` | `64000` | The submit body limit, the same value Caddy and submission-service use |
+| `T` | `3` | The threshold t of every round (D23); at least 3; must equal tally-worker's |
+| `MIN_ROUND_SPAN` | `24h` | Shortest round, as a Go duration (D16); at least `24h` |
+
+Each setting may be made stricter than the spec's defaults, never weaker: the
+service refuses to start below a floor, and its message names what to change.
+
+**Raising `R_MAX`.** A submission over a ring of n members is
+`protocol.SubmitRequestSize(n)` bytes: 19 + 4·⌈3683/3⌉ + 4·⌈32(n+2)/3⌉. The
+service refuses to start if that size at `R_MAX` is above `SUBMIT_MAX_BYTES`.
+The default 64000 bytes fits rings of up to 1382 members; 1000 members need
+47683 bytes and 5000 need 218351. To raise `R_MAX`, raise `SUBMIT_MAX_BYTES` to
+at least the size at the new `R_MAX`, in the one place the Compose file sets
+it, so Caddy, submission-service and this service keep the same limit.
 
 ## Development
 
