@@ -17,8 +17,8 @@ github.com/jackc/puddle/v2 v2.2.3 h1:f8HoREISb3l5eO9coPgK7U3hKLhWGokOFVcThl5jrao
 github.com/jackc/puddle/v2 v2.2.3/go.mod h1:vriiEXHvEE654aYKXXjOvZM39qJ0q+azkZFrfEOc3H4=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/radix54/anon-fb-protocol v0.0.0-20261220171423-8bb537f46393 h1:ahANbqTU7sIAL7TG7tVAfUp4v65Wpg7+6zflYOhc0lY=
-github.com/radix54/anon-fb-protocol v0.0.0-20261220171423-8bb537f46393/go.mod h1:SJiRnkBkNooXLRBQfFpN23I5BjGD9mkf3rXuR8nZtls=
+github.com/radix54/anon-fb-protocol v0.0.0-20261220232954-a90afee6ef02 h1:UrdEXEM9XP+j0xAKqV0JSZed7ILVlZIjyqIoB5oCY24=
+github.com/radix54/anon-fb-protocol v0.0.0-20261220232954-a90afee6ef02/go.mod h1:SJiRnkBkNooXLRBQfFpN23I5BjGD9mkf3rXuR8nZtls=
 github.com/radix54/anon-fb-service v0.0.0-20261220172307-d04a1a5fbffd h1:fwVjtRBvZbDEt4MS1d4FJhAWWHseQyk/UvRQ6h0hJSM=
 github.com/radix54/anon-fb-service v0.0.0-20261220172307-d04a1a5fbffd/go.mod h1:cy4mTRGTA0GMWHJkuHECYMxUepQT8j5albJReMJUiTw=
 github.com/radix54/authkit v0.0.0-20261220165420-8f5efccd51f1 h1:SCho9rDJhqGRecQttsAeh9pmf2IF5E7Lgz6qR9Uz8kc=

@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/radix54/anon-fb-protocol v0.0.0-20261220171423-8bb537f46393
+	github.com/radix54/anon-fb-protocol v0.0.0-20261220232954-a90afee6ef02
 	github.com/radix54/anon-fb-service v0.0.0-20261220172307-d04a1a5fbffd
 	github.com/radix54/authkit v0.0.0-20261220165420-8f5efccd51f1
 	github.com/radix54/crypto-lrs v0.0.0-20261220171228-b881ce8904df
