@@ -7,6 +7,64 @@ Round lifecycle: creates rounds for Evaluators and draws their id (D25), allows 
 Part of the anonymous feedback system (anon-fb). See the architecture and
 crypto protocol spec for the design; decision numbers (D1-D27) refer to it.
 
+## Rules
+
+- Holds no secret key. It stores pk_E and H(pk_E), never sk_E.
+- The ring is every enrolled key when the round is created (D12), read through
+  `enrollment.public_keys`, a view with no secret column. Later enrollments
+  never change it.
+- Only the Evaluator who created a round can read its result (SR7). A round
+  that is not published shows its state only: never a count of items or
+  signers (FR5).
+
+## API
+
+The routes are described in anon-fb-protocol's `api/openapi.yaml`.
+
+| Route | Role | Answer |
+| --- | --- | --- |
+| `POST /api/rounds/v1/rounds` | evaluator | 201 the round; 422 `round_too_short`, `invalid_key` or `ring_too_small`; 409 `round_overlap` |
+| `GET /api/rounds/v1/rounds` | evaluator | 200 the caller's rounds, newest `opens_at` first |
+| `GET /api/rounds/v1/rounds/open` | participant | 200 the open round with its ring; 404 `not_found` |
+| `GET /api/rounds/v1/rounds/{rid}/result` | evaluator | 200 the round, t and the items once published; 403 `forbidden` for another Evaluator |
+| `GET /healthz` | none | 204 |
+
+A new round must last at least `MIN_ROUND_SPAN` from the later of `opens_at`
+and now, so a round may open at once but never runs short. Its ring must hold
+at least `R_MIN` and at least `T` keys (D6). The database refuses a round whose
+`[opens_at, closes_at)` overlaps another's (D24).
+
+Once a day, starting when the service starts, a job empties the ring and pk_E
+of every round past `retention_until` and runs `VACUUM` on `rounds.rounds`
+(NFR2). tally-worker sets `retention_until` when it publishes or discards a
+round, and purges the published items itself.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `cmd/anon-fb-round` | Reads the configuration, migrates the `rounds` schema, starts the retention job, serves the API |
+| `internal/api` | The handlers, over a small `Store` interface and an injected clock |
+| `internal/store` | The PostgreSQL queries behind `Store`, and the purge |
+| `internal/retention` | The daily retention loop |
+| `internal/config` | The environment variables below |
+| `migrations` | The embedded `NNNN_name.up.sql` files, applied on start |
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ADDR` | `:8080` | Listen address |
+| `DB_HOST` | `postgres` | Database host (port 5432) |
+| `DB_NAME` | `apocm` | Database name |
+| `DB_USER` | required | The `round_svc` role |
+| `DB_PASSWORD_FILE` | required | Docker secret file with that role's password |
+| `OIDC_ISSUER` | `https://auth.localhost/realms/apocm` | Token issuer |
+| `OIDC_AUDIENCE` | `apocm-api` | Token audience |
+| `OIDC_JWKS_URL` | `http://keycloak:8080/realms/apocm/protocol/openid-connect/certs` | Signing keys (EdDSA only) |
+| `R_MIN` | `10` | Smallest ring a round may have (D16) |
+| `T` | `3` | The threshold t of every round (D23); must equal tally-worker's |
+| `MIN_ROUND_SPAN` | `24h` | Shortest round, as a Go duration (D16) |
 
 ## Development
 
