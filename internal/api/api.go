@@ -37,6 +37,9 @@ var (
 	ErrNotFound = errors.New("api: no such round")
 	// errRingTooSmall means the ring is smaller than R_MIN or t (D6).
 	errRingTooSmall = errors.New("api: ring too small")
+	// errRingTooLarge means the ring is larger than R_MAX: a submission
+	// signed over it would not fit the submit body limit.
+	errRingTooLarge = errors.New("api: ring too large")
 )
 
 // Round is one row of rounds.rounds. Ring is the ring in its lrs encoding.
@@ -71,6 +74,7 @@ type Store interface {
 // Rules are the deployment's round settings (D16, D23).
 type Rules struct {
 	RMin         int           // the smallest ring a round may have (D6)
+	RMax         int           // the largest ring a round may have
 	Threshold    int           // t, also reported with every result
 	MinRoundSpan time.Duration // the shortest round, from the later of opens_at and now
 }
@@ -134,6 +138,11 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, errRingTooSmall) {
 		httpx.WriteError(w, http.StatusUnprocessableEntity, protocol.CodeRingTooSmall,
 			"too few enrolled participants for a round")
+		return
+	}
+	if errors.Is(err, errRingTooLarge) {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, protocol.CodeRingTooLarge,
+			"too many enrolled participants for one round")
 		return
 	}
 	if err != nil {
@@ -237,7 +246,8 @@ func (h *handler) result(w http.ResponseWriter, r *http.Request) {
 }
 
 // snapshot builds the canonical ring from every enrolled key (D12): sorted by
-// encoded bytes, without duplicates. It refuses a ring below R_MIN or t (D6).
+// encoded bytes, without duplicates. It refuses a ring below R_MIN or t (D6),
+// and one above R_MAX.
 func (h *handler) snapshot(keys [][]byte) (lrs.Ring, error) {
 	ring, err := lrs.NewRing(keys, lsag.PublicKeySize)
 	if errors.Is(err, lrs.ErrEmptyRing) {
@@ -248,6 +258,9 @@ func (h *handler) snapshot(keys [][]byte) (lrs.Ring, error) {
 	}
 	if ring.Len() < h.rules.RMin || ring.Len() < h.rules.Threshold {
 		return lrs.Ring{}, errRingTooSmall
+	}
+	if ring.Len() > h.rules.RMax {
+		return lrs.Ring{}, errRingTooLarge
 	}
 	return ring, nil
 }

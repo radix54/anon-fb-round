@@ -57,7 +57,7 @@ func run() error {
 	go retention.Run(ctx, retention.Every, st.Purge)
 
 	mux := http.NewServeMux()
-	rules := api.Rules{RMin: cfg.RMin, Threshold: cfg.Threshold, MinRoundSpan: cfg.MinRoundSpan}
+	rules := api.Rules{RMin: cfg.RMin, RMax: cfg.RMax, Threshold: cfg.Threshold, MinRoundSpan: cfg.MinRoundSpan}
 	api.Register(mux, st, rules, time.Now, authkit.NewVerifier(ctx, cfg.OIDC))
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {

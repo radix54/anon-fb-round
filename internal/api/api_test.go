@@ -110,8 +110,9 @@ func (s *fakeStore) setState(rid string, state string) {
 // now is the test clock.
 var now = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
-// defaults are the D16 rules: R_MIN = 10, t = 3, MIN_ROUND_SPAN = 24 h.
-var defaults = Rules{RMin: 10, Threshold: 3, MinRoundSpan: 24 * time.Hour}
+// defaults are the D16 rules: R_MIN = 10, t = 3, MIN_ROUND_SPAN = 24 h, and
+// the default R_MAX = 1000.
+var defaults = Rules{RMin: 10, RMax: 1000, Threshold: 3, MinRoundSpan: 24 * time.Hour}
 
 // testService is the service under test: its routes and store.
 type testService struct {
@@ -378,8 +379,8 @@ func TestCreateRefusesSmallRing(t *testing.T) {
 		{"R_MIN - 1", ten[:9], defaults, false},
 		{"R_MIN", ten, defaults, true},
 		{"duplicates do not count", append(ten[:9:9], ten[0]), defaults, false},
-		{"at least R_MIN but below t", ten[:4], Rules{RMin: 2, Threshold: 5, MinRoundSpan: time.Hour}, false},
-		{"exactly t", ten[:5], Rules{RMin: 2, Threshold: 5, MinRoundSpan: time.Hour}, true},
+		{"at least R_MIN but below t", ten[:4], Rules{RMin: 2, RMax: 10, Threshold: 5, MinRoundSpan: time.Hour}, false},
+		{"exactly t", ten[:5], Rules{RMin: 2, RMax: 10, Threshold: 5, MinRoundSpan: time.Hour}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newService(tc.keys, tc.rules)
@@ -392,6 +393,25 @@ func TestCreateRefusesSmallRing(t *testing.T) {
 			}
 			wantError(t, rec, http.StatusUnprocessableEntity, protocol.CodeRingTooSmall)
 		})
+	}
+}
+
+// TestCreateRefusesLargeRing checks R_MAX: a ring one member above it is
+// refused with ring_too_large, one of exactly R_MAX members is accepted.
+func TestCreateRefusesLargeRing(t *testing.T) {
+	eleven := enrolledKeys(t, 11)
+	rules := Rules{RMin: 10, RMax: 10, Threshold: 3, MinRoundSpan: 24 * time.Hour}
+
+	s := newService(eleven, rules)
+	rec := s.create(t, "eve", now, now.Add(48*time.Hour))
+	wantError(t, rec, http.StatusUnprocessableEntity, protocol.CodeRingTooLarge)
+	if len(s.store.rounds) != 0 {
+		t.Fatal("a refused round was stored")
+	}
+
+	s = newService(eleven[:10], rules)
+	if rec := s.create(t, "eve", now, now.Add(48*time.Hour)); rec.Code != http.StatusCreated {
+		t.Fatalf("a ring of exactly R_MAX: status = %d, body %s", rec.Code, rec.Body)
 	}
 }
 
