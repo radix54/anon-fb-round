@@ -18,7 +18,7 @@ type Config struct {
 	OIDCAudience   string // expected token audience
 	OIDCJWKSURL    string // signing keys, internal network
 	RMin           string // minimum ring size (D6, D16)
-	TMin           string // minimum threshold t (D16)
+	Threshold      string // t, the same for every round (D23); must equal tally's
 	MinRoundSpan   string // minimum round length (D16)
 }
 
@@ -34,7 +34,7 @@ func Load() (Config, error) {
 		OIDCAudience:   env("OIDC_AUDIENCE", "apocm-api"),
 		OIDCJWKSURL:    env("OIDC_JWKS_URL", "http://keycloak:8080/realms/apocm/protocol/openid-connect/certs"),
 		RMin:           env("R_MIN", "10"),
-		TMin:           env("T_MIN", "3"),
+		Threshold:      env("T", "3"),
 		MinRoundSpan:   env("MIN_ROUND_SPAN", "24h"),
 	}
 	if c.DBUser == "" {

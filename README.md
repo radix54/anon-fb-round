@@ -2,10 +2,10 @@
 
 # anon-fb-round
 
-Round lifecycle: opens rounds for Evaluators, snapshots the ring from enrolled keys (D12), serves round info and results.
+Round lifecycle: creates rounds for Evaluators and draws their id (D25), allows one open round at a time (D24), snapshots the ring from enrolled keys at creation (D12), serves the open round and results.
 
 Part of the anonymous feedback system (anon-fb). See the architecture and
-crypto protocol spec for the design; decision numbers (D1-D20) refer to it.
+crypto protocol spec for the design; decision numbers (D1-D27) refer to it.
 
 
 ## Development

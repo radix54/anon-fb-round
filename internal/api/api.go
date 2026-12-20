@@ -14,10 +14,10 @@ func Register(mux *http.ServeMux, cfg config.Config) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("GET /api/rounds/v1/rounds", notImplemented)              // list rounds the caller can see
-	mux.HandleFunc("POST /api/rounds/v1/rounds", notImplemented)             // evaluator role: open a round
-	mux.HandleFunc("GET /api/rounds/v1/rounds/{rid}", notImplemented)        // participant role: round info and ring
-	mux.HandleFunc("GET /api/rounds/v1/rounds/{rid}/result", notImplemented) // owning evaluator only: published batch
+	mux.HandleFunc("GET /api/rounds/v1/rounds", notImplemented)              // evaluator role: the caller's rounds
+	mux.HandleFunc("POST /api/rounds/v1/rounds", notImplemented)             // evaluator role: create a round, draw rid (D25)
+	mux.HandleFunc("GET /api/rounds/v1/rounds/open", notImplemented)         // participant role: the open round and its ring (D24)
+	mux.HandleFunc("GET /api/rounds/v1/rounds/{rid}/result", notImplemented) // owning evaluator only: published batch or discarded state
 }
 
 // notImplemented answers 501 with the protocol's error shape.
