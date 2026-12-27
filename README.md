@@ -40,6 +40,11 @@ of every round past `retention_until` and runs `VACUUM` on `rounds.rounds`
 (NFR2). tally-worker sets `retention_until` when it publishes or discards a
 round, and purges the published items itself.
 
+The views `rounds.public_rounds` and `rounds.public_roster` are what anyone may
+read, as the `viewer` role, in the public database (FR7): each round's times,
+state, pk_E and ring, and one row per ring key. Neither names the Evaluator or
+a user.
+
 ## Layout
 
 | Path | Contents |
