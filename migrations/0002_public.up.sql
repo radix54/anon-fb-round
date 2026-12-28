@@ -7,7 +7,7 @@ CREATE VIEW rounds.public_rounds AS
 
 -- One row per member of a round's ring: a public key and its position, never
 -- a user id. ring is u32(n) followed by n keys of 32 bytes (crypto-lrs,
--- Ring.Encode); the retention purge leaves it empty, which gives no rows.
+-- Ring.Encode); before the round opens it is empty, which gives no rows.
 CREATE VIEW rounds.public_roster AS
     SELECT r.rid, i AS position, substring(r.ring FROM 5 + 32 * i FOR 32) AS pk
     FROM rounds.rounds AS r

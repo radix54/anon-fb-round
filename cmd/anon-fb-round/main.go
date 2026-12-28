@@ -1,7 +1,6 @@
-// Command anon-fb-round creates rounds and freezes their rings (D12, D24, D25),
-// serves the open round to Participants and results to the Evaluator who
-// created each round (SR7). It migrates the rounds schema, starts the daily
-// retention purge, then serves HTTP on ADDR.
+// Command anon-fb-round creates rounds, serves the open one to Participants and
+// each result to the Evaluator who created the round (SR7). It migrates the
+// rounds schema, starts the purge of expired rounds, then serves HTTP on ADDR.
 package main
 
 import (
@@ -16,15 +15,19 @@ import (
 
 	"github.com/radix54/anon-fb-round/internal/api"
 	"github.com/radix54/anon-fb-round/internal/config"
-	"github.com/radix54/anon-fb-round/internal/retention"
 	"github.com/radix54/anon-fb-round/internal/store"
 	"github.com/radix54/anon-fb-round/migrations"
 	"github.com/radix54/anon-fb-service/db"
 	"github.com/radix54/anon-fb-service/httpx"
 	"github.com/radix54/anon-fb-service/logx"
 	"github.com/radix54/anon-fb-service/migrate"
+	"github.com/radix54/anon-fb-service/poll"
 	"github.com/radix54/authkit"
 )
+
+// purgeEvery is how often expired rounds are deleted (NFR2). It is also done at
+// every start.
+const purgeEvery = time.Hour
 
 func main() {
 	slog.SetDefault(logx.New(os.Stdout, "addr", "migrations", "step", "err", "rounds"))
@@ -54,10 +57,13 @@ func run() error {
 	slog.Info("schema migrated", "migrations", n)
 
 	st := store.New(pool)
-	go retention.Run(ctx, retention.Every, st.Purge)
+	go poll.Loop(ctx, purgeEvery, "retention purge", st.Purge)
 
 	mux := http.NewServeMux()
-	rules := api.Rules{RMin: cfg.RMin, RMax: cfg.RMax, Threshold: cfg.Threshold, MinRoundSpan: cfg.MinRoundSpan}
+	rules := api.Rules{
+		RMin: cfg.RMin, RMax: cfg.RMax, Threshold: cfg.Threshold,
+		MinRoundSpan: cfg.MinRoundSpan, MaxRoundSpan: config.MaxRoundSpan,
+	}
 	api.Register(mux, st, rules, time.Now, authkit.NewVerifier(ctx, cfg.OIDC))
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {

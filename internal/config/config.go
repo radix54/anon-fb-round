@@ -1,7 +1,7 @@
 // Package config reads the service configuration from the environment.
 // Secrets are never passed as values: only paths to Docker secret files.
 //
-// Every round setting may be made stricter than the spec's defaults (D16),
+// Every round setting may be made stricter than its default,
 // never weaker: Load refuses a configuration below the floors, so a service
 // set up below the security standard does not start.
 package config
@@ -18,12 +18,16 @@ import (
 	"github.com/radix54/authkit"
 )
 
-// The floors and ceilings of the round settings (D6, D16).
+// The floors and ceilings of the round settings.
 const (
-	MinThreshold    = 3              // T may not go below the spec's t = 3
+	MinThreshold    = 3              // T may not go below 3
 	MinRMin         = 10             // R_MIN may not go below 10, the value compiled into the Participant app
 	MaxRMax         = 5000           // R_MAX may not go above 5000 members
 	MinMinRoundSpan = 24 * time.Hour // MIN_ROUND_SPAN may not go below 24 h
+	// MaxRoundSpan is the longest round, 90 days. It is not a setting: it
+	// limits the harm of a mistyped date, since no round can be canceled and
+	// nobody can enroll or leave while one is open (A1).
+	MaxRoundSpan = 90 * 24 * time.Hour
 )
 
 // Config is the service configuration.
@@ -31,11 +35,11 @@ type Config struct {
 	Addr           string         // listen address
 	DB             db.Config      // the database and the round_svc role
 	OIDC           authkit.Config // token issuer, audience and signing keys
-	RMin           int            // R_MIN, the smallest ring a round may have (D6, D16)
+	RMin           int            // R_MIN, the smallest ring a round may have
 	RMax           int            // R_MAX, the largest ring a round may have
 	SubmitMaxBytes int            // SUBMIT_MAX_BYTES, the submit body limit of Caddy and submission
-	Threshold      int            // T, the t of every round (D23); must equal tally's
-	MinRoundSpan   time.Duration  // MIN_ROUND_SPAN, the shortest round (D16)
+	Threshold      int            // T, the t of every new round
+	MinRoundSpan   time.Duration  // MIN_ROUND_SPAN, the shortest round
 }
 
 // Load reads the configuration from the process environment and checks it.
@@ -108,6 +112,8 @@ func (c Config) checkRules() error {
 		return fmt.Errorf("config: R_MAX=%d is above the ceiling of %d", c.RMax, MaxRMax)
 	case c.MinRoundSpan < MinMinRoundSpan:
 		return fmt.Errorf("config: MIN_ROUND_SPAN=%v is below the floor of %v", c.MinRoundSpan, MinMinRoundSpan)
+	case c.MinRoundSpan > MaxRoundSpan:
+		return fmt.Errorf("config: MIN_ROUND_SPAN=%v is above the longest round, %v", c.MinRoundSpan, MaxRoundSpan)
 	}
 	if need := protocol.SubmitRequestSize(c.RMax); c.SubmitMaxBytes < need {
 		return fmt.Errorf("config: a submission over a ring of R_MAX=%d members is %d bytes, more than "+

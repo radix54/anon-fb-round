@@ -24,7 +24,6 @@ func TestLoadDefaults(t *testing.T) {
 		c.OIDC.Audience != "apocm-api" || c.OIDC.Issuer != "https://auth.localhost/realms/apocm" {
 		t.Fatalf("config = %+v", c)
 	}
-	// D16: R_MIN = 10, t = 3, MIN_ROUND_SPAN = 24 h; R_MAX = 1000 under 64000 bytes.
 	if c.RMin != 10 || c.Threshold != 3 || c.MinRoundSpan != 24*time.Hour || c.RMax != 1000 || c.SubmitMaxBytes != 64000 {
 		t.Fatalf("rules = %d, %d, %v, %d, %d", c.RMin, c.Threshold, c.MinRoundSpan, c.RMax, c.SubmitMaxBytes)
 	}
@@ -88,6 +87,7 @@ func TestLoadRefusesWeakRules(t *testing.T) {
 		{"R_MAX below R_MIN", map[string]string{"R_MIN": "20", "R_MAX": "19"}},
 		{"R_MAX above 5000", map[string]string{"R_MAX": "5001", "SUBMIT_MAX_BYTES": "1000000"}},
 		{"MIN_ROUND_SPAN below 24h", map[string]string{"MIN_ROUND_SPAN": "23h59m"}},
+		{"MIN_ROUND_SPAN above 90 days", map[string]string{"MIN_ROUND_SPAN": "2160h1m"}},
 		{"R_MAX does not fit the body limit", map[string]string{"R_MAX": "1383"}},
 		{"body limit too small for R_MAX", map[string]string{"SUBMIT_MAX_BYTES": "47682"}},
 	} {
@@ -109,6 +109,7 @@ func TestLoadAcceptsEdges(t *testing.T) {
 		{"T": "3", "R_MIN": "10", "R_MAX": "10", "MIN_ROUND_SPAN": "24h"},
 		{"T": "10", "R_MIN": "10"},
 		{"R_MAX": "1382"},
+		{"MIN_ROUND_SPAN": "2160h"},
 		{"SUBMIT_MAX_BYTES": "47683"},
 		{"R_MAX": "5000", "SUBMIT_MAX_BYTES": "218351"},
 	} {

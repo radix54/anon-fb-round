@@ -1,12 +1,13 @@
 // Package store is round-service's PostgreSQL side. As round_svc it owns
-// rounds.rounds, reads enrollment.public_keys for the ring snapshot (D12) and
-// submissions.published_feedback for results, and runs the retention purge
+// rounds.rounds, counts enrollment.public_keys when a round is created, reads
+// submissions.published_feedback for results, and deletes expired rounds
 // (NFR2). anon-fb's integration tests run it against a real database.
 package store
 
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -18,8 +19,9 @@ import (
 )
 
 // roundColumns are the columns of a round, in the order scanRound reads them.
-// state is an enum; as text it scans into a string.
-const roundColumns = "rid, evaluator_sub, opens_at, closes_at, pk_e, pk_e_hash, ring, state::text"
+// An open round past closes_at reads as closing, as in rounds.public_rounds.
+const roundColumns = `rid, evaluator_sub, opens_at, closes_at, pk_e, pk_e_hash, ring, t,
+	CASE WHEN state = 'open' AND closes_at <= now() THEN 'closing' ELSE state::text END`
 
 // Store implements api.Store on a connection pool.
 type Store struct {
@@ -31,23 +33,21 @@ var _ api.Store = (*Store)(nil)
 // New returns a Store that uses pool.
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-// PublicKeys implements api.Store.
-func (s *Store) PublicKeys(ctx context.Context) ([][]byte, error) {
-	rows, err := s.pool.Query(ctx, "SELECT pk FROM enrollment.public_keys")
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[[]byte])
+// Enrolled implements api.Store.
+func (s *Store) Enrolled(ctx context.Context) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, "SELECT count(*) FROM enrollment.public_keys").Scan(&n)
+	return n, err
 }
 
 // Create implements api.Store. The exclusion constraint rounds_no_overlap
-// turns an overlapping interval into api.ErrOverlap. state takes its default,
-// scheduled.
-func (s *Store) Create(ctx context.Context, r api.Round) error {
+// turns an overlapping interval into api.ErrOverlap. state and ring take their
+// defaults: scheduled and empty.
+func (s *Store) Create(ctx context.Context, r api.Round, rMin, rMax int) error {
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO rounds.rounds (rid, evaluator_sub, opens_at, closes_at, pk_e, pk_e_hash, ring)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		r.ID, r.EvaluatorSub, r.OpensAt, r.ClosesAt, r.EvaluatorKey, r.EvaluatorKeyHash, r.Ring)
+		`INSERT INTO rounds.rounds (rid, evaluator_sub, opens_at, closes_at, pk_e, pk_e_hash, t, r_min, r_max)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		r.ID, r.EvaluatorSub, r.OpensAt, r.ClosesAt, r.EvaluatorKey, r.EvaluatorKeyHash, r.Threshold, rMin, rMax)
 	if db.SQLState(err) == db.ExclusionViolation {
 		return api.ErrOverlap
 	}
@@ -99,28 +99,36 @@ func (s *Store) Items(ctx context.Context, rid uuid.UUID) ([]protocol.Item, erro
 	})
 }
 
-// Purge empties the ring and pk_E of every round past retention_until, then
-// runs VACUUM on rounds.rounds so the old row versions leave the table
-// (NFR2). The VACUUM runs even when nothing was emptied, so a run that failed
-// between the two statements is finished by the next one. Purge returns how
-// many rounds it emptied.
-func (s *Store) Purge(ctx context.Context) (int64, error) {
+// Purge deletes every round past retention_until, then runs VACUUM so the
+// deleted rows leave the table file (NFR2). A round with published items waits
+// until tally-worker, which finds them through the round, has deleted them.
+// The VACUUM runs even when nothing was deleted, so a run that failed between
+// the two statements is finished by the next one.
+func (s *Store) Purge(ctx context.Context) error {
+	// tally-worker creates that table. Before it does, no round has ended.
+	var ready bool
+	if err := s.pool.QueryRow(ctx,
+		"SELECT to_regclass('submissions.published_feedback') IS NOT NULL").Scan(&ready); err != nil || !ready {
+		return err
+	}
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE rounds.rounds SET ring = '', pk_e = ''
-		 WHERE retention_until <= now() AND (octet_length(ring) > 0 OR octet_length(pk_e) > 0)`)
+		`DELETE FROM rounds.rounds AS r WHERE retention_until <= now()
+		 AND NOT EXISTS (SELECT 1 FROM submissions.published_feedback AS f WHERE f.rid = r.rid)`)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if _, err := s.pool.Exec(ctx, "VACUUM rounds.rounds"); err != nil {
-		return 0, err
+	if n := tag.RowsAffected(); n > 0 {
+		slog.Info("expired rounds deleted", "rounds", n)
 	}
-	return tag.RowsAffected(), nil
+	_, err = s.pool.Exec(ctx, "VACUUM rounds.rounds")
+	return err
 }
 
 // scanRound reads one row of roundColumns.
 func scanRound(row pgx.CollectableRow) (api.Round, error) {
 	var r api.Round
-	err := row.Scan(&r.ID, &r.EvaluatorSub, &r.OpensAt, &r.ClosesAt, &r.EvaluatorKey, &r.EvaluatorKeyHash, &r.Ring, &r.State)
+	err := row.Scan(&r.ID, &r.EvaluatorSub, &r.OpensAt, &r.ClosesAt, &r.EvaluatorKey, &r.EvaluatorKeyHash,
+		&r.Ring, &r.Threshold, &r.State)
 	return r, err
 }
 

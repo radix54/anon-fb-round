@@ -1,6 +1,5 @@
-// Package api serves round-service's routes: round creation with its ring
-// snapshot (D12, D24, D25), the open round for Participants (D27), and each
-// Evaluator's own rounds and results (SR7, FR5).
+// Package api serves round-service's routes: creating a round, the open round
+// for Participants, and each Evaluator's own rounds and results (SR7, FR5).
 package api
 
 import (
@@ -31,19 +30,14 @@ const (
 )
 
 var (
-	// ErrOverlap means the round's interval overlaps another round's (D24).
+	// ErrOverlap means the round's interval overlaps another round's.
 	ErrOverlap = errors.New("api: the round overlaps another round")
 	// ErrNotFound means no round matches.
 	ErrNotFound = errors.New("api: no such round")
-	// errRingTooSmall means the ring is smaller than R_MIN or t (D6).
-	errRingTooSmall = errors.New("api: ring too small")
-	// errRingTooLarge means the ring is larger than R_MAX: a submission
-	// signed over it would not fit the submit body limit.
-	errRingTooLarge = errors.New("api: ring too large")
 )
 
-// Round is one row of rounds.rounds. Ring is the ring in its lrs encoding.
-// Ring and EvaluatorKey are empty once the round is past retention.
+// Round is one row of rounds.rounds. Ring is the ring in its lrs encoding, and
+// empty until tally-worker opens the round. Threshold is the round's own t.
 type Round struct {
 	ID               uuid.UUID
 	EvaluatorSub     string
@@ -52,15 +46,17 @@ type Round struct {
 	EvaluatorKey     []byte
 	EvaluatorKeyHash []byte
 	Ring             []byte
+	Threshold        int
 	State            string
 }
 
 // Store is the database side of the handlers.
 type Store interface {
-	// PublicKeys returns every enrolled public key (D12).
-	PublicKeys(ctx context.Context) ([][]byte, error)
-	// Create stores a new round, or returns ErrOverlap.
-	Create(ctx context.Context, r Round) error
+	// Enrolled returns how many Participants are enrolled.
+	Enrolled(ctx context.Context) (int, error)
+	// Create stores a new round with the bounds of its ring, or returns
+	// ErrOverlap.
+	Create(ctx context.Context, r Round, rMin, rMax int) error
 	// List returns one Evaluator's rounds, newest opens_at first.
 	List(ctx context.Context, evaluatorSub string) ([]Round, error)
 	// Open returns the round that is open now, or ErrNotFound.
@@ -71,23 +67,25 @@ type Store interface {
 	Items(ctx context.Context, rid uuid.UUID) ([]protocol.Item, error)
 }
 
-// Rules are the deployment's round settings (D16, D23).
+// Rules are what a new round gets and must respect. A round keeps the RMin,
+// RMax and Threshold it was created with.
 type Rules struct {
-	RMin         int           // the smallest ring a round may have (D6)
+	RMin         int           // the smallest ring a round may have, at least Threshold
 	RMax         int           // the largest ring a round may have
-	Threshold    int           // t, also reported with every result
+	Threshold    int           // t
 	MinRoundSpan time.Duration // the shortest round, from the later of opens_at and now
+	MaxRoundSpan time.Duration // the longest one, measured the same way
 }
 
-// handler holds what the routes share. now is the clock of the span rule.
+// handler holds what the routes share. now is the clock of the span rules.
 type handler struct {
 	store Store
 	rules Rules
 	now   func() time.Time
 }
 
-// Register adds the service's routes to mux. now is the clock the span rule
-// reads, and v checks bearer tokens.
+// Register adds the service's routes to mux. now is the clock the span
+// rules read, and v checks bearer tokens.
 func Register(mux *http.ServeMux, store Store, rules Rules, now func() time.Time, v authkit.Verifier) {
 	h := &handler{store: store, rules: rules, now: now}
 	evaluator := authkit.RequireRole(v, authkit.RoleEvaluator)
@@ -101,8 +99,9 @@ func Register(mux *http.ServeMux, store Store, rules Rules, now func() time.Time
 	mux.Handle("GET /api/rounds/v1/rounds/{rid}/result", evaluator(http.HandlerFunc(h.result)))
 }
 
-// create checks a new round, freezes its ring and stores it with a fresh rid
-// (round creation steps 5 to 7).
+// create checks a new round and stores it with a fresh rid and today's rules.
+// The ring is fixed when the round opens, but too few or too many enrolled
+// Participants are refused here already, while the Evaluator is looking.
 func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	claims, _ := authkit.FromContext(ctx)
@@ -119,9 +118,15 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 	// matches every later read of the row.
 	opensAt := req.OpensAt.UTC().Truncate(time.Microsecond)
 	closesAt := req.ClosesAt.UTC().Truncate(time.Microsecond)
-	if !longEnough(opensAt, closesAt, h.now(), h.rules.MinRoundSpan) {
+	lasts := span(opensAt, closesAt, h.now())
+	if lasts < h.rules.MinRoundSpan {
 		httpx.WriteError(w, http.StatusUnprocessableEntity, protocol.CodeRoundTooShort,
 			"the round must last at least the minimum span from now or from opens_at")
+		return
+	}
+	if lasts > h.rules.MaxRoundSpan {
+		httpx.WriteError(w, http.StatusUnprocessableEntity, protocol.CodeRoundTooLong,
+			"the round must last at most the maximum span from now or from opens_at")
 		return
 	}
 	if _, err := mlkem.NewEncapsulationKey1024(req.EvaluatorKey); err != nil {
@@ -129,24 +134,19 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 			"pk_e is not an ML-KEM-1024 encapsulation key")
 		return
 	}
-	keys, err := h.store.PublicKeys(ctx)
+	enrolled, err := h.store.Enrolled(ctx)
 	if err != nil {
-		internal(w, "read public keys", err)
+		internal(w, "count participants", err)
 		return
 	}
-	ring, err := h.snapshot(keys)
-	if errors.Is(err, errRingTooSmall) {
+	if enrolled < h.rules.RMin {
 		httpx.WriteError(w, http.StatusUnprocessableEntity, protocol.CodeRingTooSmall,
 			"too few enrolled participants for a round")
 		return
 	}
-	if errors.Is(err, errRingTooLarge) {
+	if enrolled > h.rules.RMax {
 		httpx.WriteError(w, http.StatusUnprocessableEntity, protocol.CodeRingTooLarge,
 			"too many enrolled participants for one round")
-		return
-	}
-	if err != nil {
-		internal(w, "build ring", err)
 		return
 	}
 	hash := protocol.PKEHash(req.EvaluatorKey)
@@ -157,10 +157,10 @@ func (h *handler) create(w http.ResponseWriter, r *http.Request) {
 		ClosesAt:         closesAt,
 		EvaluatorKey:     req.EvaluatorKey,
 		EvaluatorKeyHash: hash[:],
-		Ring:             ring.Encode(),
+		Threshold:        h.rules.Threshold,
 		State:            StateScheduled,
 	}
-	if err := h.store.Create(ctx, round); err != nil {
+	if err := h.store.Create(ctx, round, h.rules.RMin, h.rules.RMax); err != nil {
 		if errors.Is(err, ErrOverlap) {
 			httpx.WriteError(w, http.StatusConflict, protocol.CodeRoundOverlap, "another round overlaps this interval")
 			return
@@ -192,7 +192,7 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// open returns the single open round with its ring (D24, D27), or 404.
+// open returns the single open round with its ring, or 404.
 func (h *handler) open(w http.ResponseWriter, r *http.Request) {
 	round, err := h.store.Open(r.Context())
 	if err != nil {
@@ -242,27 +242,7 @@ func (h *handler) result(w http.ResponseWriter, r *http.Request) {
 		internal(w, "decode ring", err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, protocol.RoundResult{Round: info, Threshold: h.rules.Threshold, Items: items})
-}
-
-// snapshot builds the canonical ring from every enrolled key (D12): sorted by
-// encoded bytes, without duplicates. It refuses a ring below R_MIN or t (D6),
-// and one above R_MAX.
-func (h *handler) snapshot(keys [][]byte) (lrs.Ring, error) {
-	ring, err := lrs.NewRing(keys, lsag.PublicKeySize)
-	if errors.Is(err, lrs.ErrEmptyRing) {
-		return lrs.Ring{}, errRingTooSmall
-	}
-	if err != nil {
-		return lrs.Ring{}, err
-	}
-	if ring.Len() < h.rules.RMin || ring.Len() < h.rules.Threshold {
-		return lrs.Ring{}, errRingTooSmall
-	}
-	if ring.Len() > h.rules.RMax {
-		return lrs.Ring{}, errRingTooLarge
-	}
-	return ring, nil
+	httpx.WriteJSON(w, http.StatusOK, protocol.RoundResult{Round: info, Threshold: round.Threshold, Items: items})
 }
 
 // writeRound answers with round in its wire form.
@@ -275,20 +255,18 @@ func (h *handler) writeRound(w http.ResponseWriter, status int, round Round) {
 	httpx.WriteJSON(w, status, info)
 }
 
-// longEnough reports whether a round from opensAt to closesAt lasts at least
-// span from the later of opensAt and now. A round may open in the past, which
-// means at once, but must still run for the whole span.
-func longEnough(opensAt, closesAt, now time.Time, span time.Duration) bool {
-	start := opensAt
-	if now.After(start) {
-		start = now
+// span returns how long a round from opensAt to closesAt takes submissions. A
+// round may open in the past, which means at once, so it counts from the later
+// of opensAt and now.
+func span(opensAt, closesAt, now time.Time) time.Duration {
+	if now.After(opensAt) {
+		return closesAt.Sub(now)
 	}
-	return closesAt.Sub(start) >= span
+	return closesAt.Sub(opensAt)
 }
 
 // roundInfo converts a stored round to its wire form. The stored ring must be
-// canonical; an empty one, as the retention purge leaves it, becomes an empty
-// list.
+// canonical; an empty one, before the round opens, becomes an empty list.
 func roundInfo(round Round) (protocol.RoundInfo, error) {
 	keys := [][]byte{}
 	if len(round.Ring) > 0 {
